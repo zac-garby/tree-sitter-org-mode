@@ -196,10 +196,8 @@ static const char *scan_while(TSLexer *lexer, bool (*pred)(char)) {
 }
 
 static unsigned skip_while(TSLexer *lexer, bool (*pred)(char), bool ws) {
-    if (!pred(lexer->lookahead)) return 0;
-
     unsigned n;
-    for (n = 0; pred(lexer->lookahead); n++) {
+    for (n = 0; !lexer->eof(lexer) && pred(lexer->lookahead); n++) {
         lexer->advance(lexer, ws);
     }
 
