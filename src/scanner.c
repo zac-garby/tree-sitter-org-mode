@@ -177,11 +177,13 @@ static unsigned scan_literal(TSLexer *lexer, const char *string, bool ignore_cas
 static const char *scan_while(TSLexer *lexer, bool (*pred)(char)) {
     if (lexer->eof(lexer) || !pred(lexer->lookahead)) return NULL;
 
+    // Consume the whole name, but only store up to `NAME_MAX_LEN - 1` of its
+    // characters.
     char *name = ts_malloc(sizeof(char) * NAME_MAX_LEN);
-    unsigned n;
+    unsigned n = 0;
 
-    for (n = 0; pred(lexer->lookahead) && !lexer->eof(lexer); n++) {
-        name[n] = lexer->lookahead;
+    while (!lexer->eof(lexer) && pred(lexer->lookahead)) {
+        if (n < NAME_MAX_LEN - 1) name[n++] = lexer->lookahead;
         lexer->advance(lexer, false);
     }
 

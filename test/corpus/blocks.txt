@@ -1,0 +1,14 @@
+================================================
+Block with a name longer than the scanner stores
+================================================
+#+begin_this-block-name-is-longer-than-the-64-characters-that-the-scanner-stores
+content
+#+end_this-block-name-is-longer-than-the-64-characters-that-the-scanner-stores
+---
+(document
+  (body
+    (greater_block
+      (block_begin_name)
+      (paragraph
+        (word))
+      (block_end_name))))
