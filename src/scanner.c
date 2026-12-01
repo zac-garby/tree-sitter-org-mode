@@ -763,21 +763,37 @@ unsigned tree_sitter_orgmode_external_scanner_serialize(
     Scanner *s = (Scanner*) payload;
     unsigned n = 0;
 
-    #define ARRAY(name, type) \
-    buffer[n++] = s->name.size; \
-    for (unsigned i = 0; i < s->name.size; i++) { \
-        buffer[n++] = s->name.contents[i]; \
+    // Each array is written as a one-byte size, followed by its elements. If
+    // the state doesn't fit, keep each array's outermost elements: reserve a
+    // size byte for every array, then write elements while there's room.
+    unsigned room = TREE_SITTER_SERIALIZATION_BUFFER_SIZE;
+    #define ARRAY(name, type) room--;
+    ARRAYS
+    #undef ARRAY
+
+    #define ARRAY(name, type) { \
+        unsigned size = s->name.size; \
+        if (size > UINT8_MAX) size = UINT8_MAX; \
+        if (size > room) size = room; \
+        room -= size; \
+        buffer[n++] = size; \
+        for (unsigned i = 0; i < size; i++) { \
+            buffer[n++] = s->name.contents[i]; \
+        } \
     }
 
     #undef ARRAY_STR
-    #define ARRAY_STR(name) \
-    buffer[n++] = s->name.size; \
-    for (unsigned i = 0; i < s->name.size; i++) { \
-        const char* val = s->name.contents[i]; \
-        unsigned len = strlen(val); \
-        strncpy(buffer + n, val, len); \
-        buffer[n + len] = '\0'; \
-        n += len + 1; \
+    #define ARRAY_STR(name) { \
+        unsigned size_index = n++; \
+        unsigned size = 0; \
+        for (; size < s->name.size && size < UINT8_MAX; size++) { \
+            unsigned len = strlen(s->name.contents[size]); \
+            if (len + 1 > room) break; \
+            room -= len + 1; \
+            memcpy(buffer + n, s->name.contents[size], len + 1); \
+            n += len + 1; \
+        } \
+        buffer[size_index] = size; \
     }
 
     ARRAYS
@@ -796,33 +812,43 @@ void tree_sitter_orgmode_external_scanner_deserialize(
     Scanner *s = (Scanner*) payload;
     unsigned n = 0;
 
-    #define ARRAY(name, _) array_init(&s->name);
+    // Clear the previous state, freeing its names.
+    #undef ARRAY_STR
+    #define ARRAY_STR(name) \
+    for (unsigned i = 0; i < s->name.size; i++) { \
+        ts_free((void*) s->name.contents[i]); \
+    } \
+    array_clear(&s->name);
+    #define ARRAY(name, _) array_clear(&s->name);
     ARRAYS
     #undef ARRAY
+    #undef ARRAY_STR
 
-    if (length > 0) {
-        unsigned char size;
-
-        #define ARRAY(name, type) \
-        size = buffer[n++]; \
-        for (unsigned i = 0; i < size; i++) { \
+    // Read each array that was written, without reading past `length`.
+    #define ARRAY(name, type) \
+    if (n < length) { \
+        unsigned size = (unsigned char)buffer[n++]; \
+        for (unsigned i = 0; i < size && n < length; i++) { \
             array_push(&s->name, buffer[n++]); \
-        }
-
-        #undef ARRAY_STR
-        #define ARRAY_STR(name) \
-        size = buffer[n++]; \
-        for (unsigned i = 0; i < size; i++) { \
-            unsigned len = strlen(buffer + n); \
-            char *val = ts_calloc(1, sizeof(char) * (len + 1)); \
-            strncpy(val, buffer + n, len); \
-            array_push(&s->name, val); \
-            n += strlen(buffer + n) + 1; \
-        }
-
-        ARRAYS
-        #undef ARRAY
-        #undef ARRAY_STR
-        #define ARRAY_STR(name) ARRAY(name, const char *)
+        } \
     }
+
+    #define ARRAY_STR(name) \
+    if (n < length) { \
+        unsigned size = (unsigned char)buffer[n++]; \
+        for (unsigned i = 0; i < size; i++) { \
+            const char *end = memchr(buffer + n, '\0', length - n); \
+            if (!end) break; \
+            unsigned len = end - (buffer + n); \
+            char *val = ts_malloc(len + 1); \
+            memcpy(val, buffer + n, len + 1); \
+            array_push(&s->name, val); \
+            n += len + 1; \
+        } \
+    }
+
+    ARRAYS
+    #undef ARRAY
+    #undef ARRAY_STR
+    #define ARRAY_STR(name) ARRAY(name, const char *)
 }
