@@ -10,14 +10,8 @@
 // #define DEBUG
 
 #ifdef DEBUG
-    #define PRINT(fmt, ...) (printf(fmt, ##__VA_ARGS__))
-    #define LOG(fmt, ...) do { \
-        char msg[255]; \
-        snprintf(msg, 255, fmt, ##__VA_ARGS__); \
-        lexer->log(lexer, msg); \
-    } while (0)
+    #define LOG(fmt, ...) lexer->log(lexer, fmt, ##__VA_ARGS__)
 #else
-    #define PRINT(fmt, ...)
     #define LOG(fmt, ...)
 #endif
 
@@ -540,7 +534,7 @@ bool tree_sitter_orgmode_external_scanner_scan(
     }
 
     if (!fail && valid_symbols[BLOCK_BEGIN_NAME]) {
-        lexer->log(lexer, "looking for a BLOCK_BEGIN_NAME");
+        LOG("looking for a BLOCK_BEGIN_NAME");
 
         const char *name = scan_while(lexer, not_whitespace);
         if (name == NULL) return false;
@@ -557,7 +551,7 @@ bool tree_sitter_orgmode_external_scanner_scan(
     }
 
     if (!fail && valid_symbols[BLOCK_END_NAME]) {
-        lexer->log(lexer, "looking for a BLOCK_END_NAME");
+        LOG("looking for a BLOCK_END_NAME");
 
         const char *name = scan_while(lexer, not_whitespace);
         if (name == NULL) return false;
@@ -767,8 +761,6 @@ unsigned tree_sitter_orgmode_external_scanner_serialize(
     Scanner *s = (Scanner*) payload;
     unsigned n = 0;
 
-    PRINT("SERIALIZING... size=%d\n", s->block_name_stack.size);
-
     #define ARRAY(name, type) \
     buffer[n++] = s->name.size; \
     for (unsigned i = 0; i < s->name.size; i++) { \
@@ -791,8 +783,6 @@ unsigned tree_sitter_orgmode_external_scanner_serialize(
     #undef ARRAY_STR
     #define ARRAY_STR(name) ARRAY(name, const char *)
 
-    PRINT("SERIALIZED: %d bytes\n  to buffer: '%s'\n", n, buffer);
-
     return n;
 }
 
@@ -803,8 +793,6 @@ void tree_sitter_orgmode_external_scanner_deserialize(
 ) {
     Scanner *s = (Scanner*) payload;
     unsigned n = 0;
-
-    PRINT("DESERIALIZING: %d bytes: '%s'\n", length, buffer);
 
     #define ARRAY(name, _) array_init(&s->name);
     ARRAYS
@@ -835,6 +823,4 @@ void tree_sitter_orgmode_external_scanner_deserialize(
         #undef ARRAY_STR
         #define ARRAY_STR(name) ARRAY(name, const char *)
     }
-
-    PRINT("DESERIALIZED finished: n reached %d\n", n);
 }
