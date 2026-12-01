@@ -1,0 +1,35 @@
+==============================
+Nested list between paragraphs
+==============================
+a
+- b
+  - d
+  - e
+- f
+c
+
+---
+(document
+  (body
+    (paragraph
+      (word))
+    (list
+      (list_item
+        (bullet)
+        (paragraph
+          (word))
+        (list
+          (list_item
+            (bullet)
+            (paragraph
+              (word)))
+          (list_item
+            (bullet)
+            (paragraph
+              (word)))))
+      (list_item
+        (bullet)
+        (paragraph
+          (word))))
+    (paragraph
+      (word))))
