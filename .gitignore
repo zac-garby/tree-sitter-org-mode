@@ -49,3 +49,6 @@ zig-out/
 *.tgz
 *.zip
 testcalc.org
+
+# tree-sitter debugging artifacts
+log.html

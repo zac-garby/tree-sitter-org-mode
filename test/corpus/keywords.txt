@@ -1,0 +1,13 @@
+=============================
+Incomplete keyword at EOF
+=============================
+[[my link]]
+#+beg
+---
+(document
+  (body
+    (paragraph
+      (regular_link
+        (pathreg)))
+    (paragraph
+      (word) (MISSING _nl))))

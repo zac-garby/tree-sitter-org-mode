@@ -10,14 +10,8 @@
 // #define DEBUG
 
 #ifdef DEBUG
-    #define PRINT(fmt, ...) (printf(fmt, ##__VA_ARGS__))
-    #define LOG(fmt, ...) do { \
-        char msg[255]; \
-        snprintf(msg, 255, fmt, ##__VA_ARGS__); \
-        lexer->log(lexer, msg); \
-    } while (0)
+    #define LOG(fmt, ...) lexer->log(lexer, fmt, ##__VA_ARGS__)
 #else
-    #define PRINT(fmt, ...)
     #define LOG(fmt, ...)
 #endif
 
@@ -183,11 +177,13 @@ static unsigned scan_literal(TSLexer *lexer, const char *string, bool ignore_cas
 static const char *scan_while(TSLexer *lexer, bool (*pred)(char)) {
     if (lexer->eof(lexer) || !pred(lexer->lookahead)) return NULL;
 
+    // Consume the whole name, but only store up to `NAME_MAX_LEN - 1` of its
+    // characters.
     char *name = ts_malloc(sizeof(char) * NAME_MAX_LEN);
-    unsigned n;
+    unsigned n = 0;
 
-    for (n = 0; pred(lexer->lookahead) && !lexer->eof(lexer); n++) {
-        name[n] = lexer->lookahead;
+    while (!lexer->eof(lexer) && pred(lexer->lookahead)) {
+        if (n < NAME_MAX_LEN - 1) name[n++] = lexer->lookahead;
         lexer->advance(lexer, false);
     }
 
@@ -196,10 +192,8 @@ static const char *scan_while(TSLexer *lexer, bool (*pred)(char)) {
 }
 
 static unsigned skip_while(TSLexer *lexer, bool (*pred)(char), bool ws) {
-    if (!pred(lexer->lookahead)) return 0;
-
     unsigned n;
-    for (n = 0; pred(lexer->lookahead); n++) {
+    for (n = 0; !lexer->eof(lexer) && pred(lexer->lookahead); n++) {
         lexer->advance(lexer, ws);
     }
 
@@ -542,7 +536,7 @@ bool tree_sitter_orgmode_external_scanner_scan(
     }
 
     if (!fail && valid_symbols[BLOCK_BEGIN_NAME]) {
-        lexer->log(lexer, "looking for a BLOCK_BEGIN_NAME");
+        LOG("looking for a BLOCK_BEGIN_NAME");
 
         const char *name = scan_while(lexer, not_whitespace);
         if (name == NULL) return false;
@@ -559,7 +553,7 @@ bool tree_sitter_orgmode_external_scanner_scan(
     }
 
     if (!fail && valid_symbols[BLOCK_END_NAME]) {
-        lexer->log(lexer, "looking for a BLOCK_END_NAME");
+        LOG("looking for a BLOCK_END_NAME");
 
         const char *name = scan_while(lexer, not_whitespace);
         if (name == NULL) return false;
@@ -769,31 +763,43 @@ unsigned tree_sitter_orgmode_external_scanner_serialize(
     Scanner *s = (Scanner*) payload;
     unsigned n = 0;
 
-    PRINT("SERIALIZING... size=%d\n", s->block_name_stack.size);
+    // Each array is written as a one-byte size, followed by its elements. If
+    // the state doesn't fit, keep each array's outermost elements: reserve a
+    // size byte for every array, then write elements while there's room.
+    unsigned room = TREE_SITTER_SERIALIZATION_BUFFER_SIZE;
+    #define ARRAY(name, type) room--;
+    ARRAYS
+    #undef ARRAY
 
-    #define ARRAY(name, type) \
-    buffer[n++] = s->name.size; \
-    for (unsigned i = 0; i < s->name.size; i++) { \
-        buffer[n++] = s->name.contents[i]; \
+    #define ARRAY(name, type) { \
+        unsigned size = s->name.size; \
+        if (size > UINT8_MAX) size = UINT8_MAX; \
+        if (size > room) size = room; \
+        room -= size; \
+        buffer[n++] = size; \
+        for (unsigned i = 0; i < size; i++) { \
+            buffer[n++] = s->name.contents[i]; \
+        } \
     }
 
     #undef ARRAY_STR
-    #define ARRAY_STR(name) \
-    buffer[n++] = s->name.size; \
-    for (unsigned i = 0; i < s->name.size; i++) { \
-        const char* val = s->name.contents[i]; \
-        unsigned len = strlen(val); \
-        strncpy(buffer + n, val, len); \
-        buffer[n + len] = '\0'; \
-        n += len + 1; \
+    #define ARRAY_STR(name) { \
+        unsigned size_index = n++; \
+        unsigned size = 0; \
+        for (; size < s->name.size && size < UINT8_MAX; size++) { \
+            unsigned len = strlen(s->name.contents[size]); \
+            if (len + 1 > room) break; \
+            room -= len + 1; \
+            memcpy(buffer + n, s->name.contents[size], len + 1); \
+            n += len + 1; \
+        } \
+        buffer[size_index] = size; \
     }
 
     ARRAYS
     #undef ARRAY
     #undef ARRAY_STR
     #define ARRAY_STR(name) ARRAY(name, const char *)
-
-    PRINT("SERIALIZED: %d bytes\n  to buffer: '%s'\n", n, buffer);
 
     return n;
 }
@@ -806,37 +812,43 @@ void tree_sitter_orgmode_external_scanner_deserialize(
     Scanner *s = (Scanner*) payload;
     unsigned n = 0;
 
-    PRINT("DESERIALIZING: %d bytes: '%s'\n", length, buffer);
-
-    #define ARRAY(name, _) array_init(&s->name);
+    // Clear the previous state, freeing its names.
+    #undef ARRAY_STR
+    #define ARRAY_STR(name) \
+    for (unsigned i = 0; i < s->name.size; i++) { \
+        ts_free((void*) s->name.contents[i]); \
+    } \
+    array_clear(&s->name);
+    #define ARRAY(name, _) array_clear(&s->name);
     ARRAYS
     #undef ARRAY
+    #undef ARRAY_STR
 
-    if (length > 0) {
-        unsigned char size;
-
-        #define ARRAY(name, type) \
-        size = buffer[n++]; \
-        for (unsigned i = 0; i < size; i++) { \
+    // Read each array that was written, without reading past `length`.
+    #define ARRAY(name, type) \
+    if (n < length) { \
+        unsigned size = (unsigned char)buffer[n++]; \
+        for (unsigned i = 0; i < size && n < length; i++) { \
             array_push(&s->name, buffer[n++]); \
-        }
-
-        #undef ARRAY_STR
-        #define ARRAY_STR(name) \
-        size = buffer[n++]; \
-        for (unsigned i = 0; i < size; i++) { \
-            unsigned len = strlen(buffer + n); \
-            char *val = ts_calloc(1, sizeof(char) * (len + 1)); \
-            strncpy(val, buffer + n, len); \
-            array_push(&s->name, val); \
-            n += strlen(buffer + n) + 1; \
-        }
-
-        ARRAYS
-        #undef ARRAY
-        #undef ARRAY_STR
-        #define ARRAY_STR(name) ARRAY(name, const char *)
+        } \
     }
 
-    PRINT("DESERIALIZED finished: n reached %d\n", n);
+    #define ARRAY_STR(name) \
+    if (n < length) { \
+        unsigned size = (unsigned char)buffer[n++]; \
+        for (unsigned i = 0; i < size; i++) { \
+            const char *end = memchr(buffer + n, '\0', length - n); \
+            if (!end) break; \
+            unsigned len = end - (buffer + n); \
+            char *val = ts_malloc(len + 1); \
+            memcpy(val, buffer + n, len + 1); \
+            array_push(&s->name, val); \
+            n += len + 1; \
+        } \
+    }
+
+    ARRAYS
+    #undef ARRAY
+    #undef ARRAY_STR
+    #define ARRAY_STR(name) ARRAY(name, const char *)
 }

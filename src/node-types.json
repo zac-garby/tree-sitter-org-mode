@@ -39,6 +39,21 @@
   },
   {
     "type": "body",
+    "named": false,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "element",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "body",
     "named": true,
     "fields": {},
     "children": {

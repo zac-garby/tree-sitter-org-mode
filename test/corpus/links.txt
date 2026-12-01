@@ -1,0 +1,12 @@
+=====================
+Paragraph with a link
+=====================
+my [[link]]
+
+---
+(document
+  (body
+    (paragraph
+      (word)
+      (regular_link
+        (pathreg)))))
